@@ -29,6 +29,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # full history, so the newest-committed project ZIP can be identified
 
       # Mode B: if the project is delivered as a ZIP, unpack it into the workspace root.
       - name: Locate project (unpack ZIP if needed)
@@ -38,11 +40,23 @@ jobs:
           if [ -f settings.gradle.kts ] || [ -f settings.gradle ]; then
             echo "Project files found at repository root."
           else
-            zip_file="$(ls -1 *.zip 2>/dev/null | head -n 1 || true)"
+            # If several ZIPs are present, use the one committed most recently (not just the first by name).
+            zip_file=""; best_t=-1
+            while IFS= read -r z; do
+              [ -n "$z" ] || continue
+              t="$(git log -1 --format=%ct -- "$z" 2>/dev/null || true)"; t="${t:-0}"
+              echo "found ZIP: $z | $(stat -c%s "$z") bytes | last committed: $(date -u -d "@$t" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo unknown)"
+              if [ "$t" -ge "$best_t" ]; then zip_file="$z"; best_t="$t"; fi
+            done < <(ls -1 -- *.zip 2>/dev/null || true)
             if [ -z "$zip_file" ]; then
               echo "::error::No settings.gradle.kts and no .zip in the repository root. Upload the project files or the project ZIP."
               exit 1
             fi
+            {
+              echo "**Built from ZIP:** \`$zip_file\` - $(stat -c%s "$zip_file") bytes - sha256 \`$(sha256sum "$zip_file" | cut -d' ' -f1)\`"
+              echo "(committed $(date -u -d "@$best_t" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || echo unknown); $(ls -1 -- *.zip | wc -l) ZIP file(s) in the repo root)"
+              echo
+            } >> "$GITHUB_STEP_SUMMARY"
             echo "Unpacking $zip_file"
             rm -rf /tmp/proj && mkdir -p /tmp/proj
             unzip -q "$zip_file" -d /tmp/proj
