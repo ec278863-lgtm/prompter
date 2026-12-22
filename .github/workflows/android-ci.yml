@@ -122,19 +122,29 @@ jobs:
           print("## MASTER PROMPTER AI - CI summary\n")
           tests = fails = errs = skipped = 0
           failed = []
-          for f in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+          per_class = []
+          for f in sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml")):
               r = ET.parse(f).getroot()
+              per_class.append((r.get("name", os.path.basename(f)), int(r.get("tests", 0)), int(r.get("failures", 0)) + int(r.get("errors", 0))))
               tests += int(r.get("tests", 0)); fails += int(r.get("failures", 0))
               errs += int(r.get("errors", 0)); skipped += int(r.get("skipped", 0))
               for tc in r.iter("testcase"):
-                  if tc.find("failure") is not None or tc.find("error") is not None:
-                      failed.append(f'{tc.get("classname")}.{tc.get("name")}')
+                  bad = tc.find("failure") if tc.find("failure") is not None else tc.find("error")
+                  if bad is not None:
+                      msg = (bad.get("message") or (bad.text or "")).strip().replace("`", "'").replace("\n", " ")[:300]
+                      failed.append((f'{tc.get("classname").split(".")[-1]}.{tc.get("name")}', msg))
           if tests:
               print(f"**Unit tests:** {tests} run, {fails} failed, {errs} errors, {skipped} skipped\n")
-              for n in failed: print(f"- FAILED: `{n}`")
+              for n, m in failed: print(f"- FAILED: `{n}` - {m}")
           else:
               print("**Unit tests:** no result files (Gradle failed before any test ran; the cause is listed below)\n")
 
+          if per_class:
+              print("\n<details><summary>Per-class results (%d classes)</summary>\n" % len(per_class))
+              print("| Test class | Tests | Failed |\n|---|---|---|")
+              for n, t, bad in per_class:
+                  print("| `%s` | %d | %d |" % (n.split(".")[-1], t, bad))
+              print("\n</details>\n")
           import re
           def read(path):
               return open(path, errors="replace").read().splitlines() if os.path.exists(path) else []
