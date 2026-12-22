@@ -122,28 +122,32 @@ jobs:
               print("**Unit tests:** no result files (Gradle failed before any test ran; the cause is listed below)\n")
 
           import re
-          def key_lines(path):
-              if not os.path.exists(path):
-                  return []
-              lines = open(path, errors="replace").read().splitlines()
-              out = []
+          def read(path):
+              return open(path, errors="replace").read().splitlines() if os.path.exists(path) else []
+          def report(title, path):
+              lines = read(path)
+              errs, other, seen = [], [], set()
               for i, l in enumerate(lines):
-                  if l.startswith("e: ") or "Execution failed for task" in l or re.search(r"\bFAILED$", l):
-                      out.append(l.strip())
-                  if l.strip() == "* What went wrong:":
-                      out.extend(x.rstrip() for x in lines[i:i + 8])
-              seen, uniq = set(), []
-              for l in out:
-                  if l not in seen:
-                      seen.add(l); uniq.append(l)
-              return uniq[:80]
-          for title, path in (("unit-test step", "ci-logs/unit-tests.log"), ("assemble step", "ci-logs/assemble-debug.log")):
-              kl = key_lines(path)
-              if kl:
-                  print(f"\n### Key lines from the {title} log\n")
-                  print("```")
-                  for l in kl: print(l[:300])
-                  print("```")
+                  m = re.match(r"^e: file://.*/([^/]+\.kt):(\d+):(\d+)\s+(.*)$", l)
+                  if m:
+                      item = "- **%s:%s** `%s`" % (m.group(1), m.group(2), m.group(4).replace("`", "'")[:300])
+                      if item not in seen:
+                          seen.add(item); errs.append(item)
+                  elif l.startswith("e: "):
+                      errs.append("- `" + l[3:].replace("`", "'")[:300] + "`")
+                  elif "Execution failed for task" in l or re.search(r"\bFAILED$", l):
+                      other.append(l.strip()[:200])
+              if not errs and not other:
+                  return
+              print("\n### %s: Kotlin compile errors (%d)\n" % (title, len(errs)))
+              for e in errs[:60]:
+                  print(e)
+              if other:
+                  print("\nFailed tasks:\n")
+                  for o in sorted(set(other)):
+                      print("- `" + o.replace("`", "'") + "`")
+          report("Unit-test step", "ci-logs/unit-tests.log")
+          report("Assemble step", "ci-logs/assemble-debug.log")
           apks = glob.glob("app/build/outputs/apk/debug/*.apk")
           if apks:
               for a in apks:
